@@ -1,0 +1,11 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+x-jsonld-context: context.jsonld
+$defs:
+  nodeOrId:
+    oneOf:
+      - type: string
+      - $ref: '#'
+type: object
+properties:
+  child:
+    $ref: '#/$defs/nodeOrId'

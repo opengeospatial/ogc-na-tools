@@ -1,0 +1,6 @@
+{
+  "@context": {
+    "@vocab": "http://example.com/",
+    "child": "http://example.com/child"
+  }
+}

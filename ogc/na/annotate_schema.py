@@ -312,7 +312,9 @@ class SchemaResolver:
         fragment = None
         if isinstance(location, str):
             s = location.split('#', 1)
-            fragment = s[1] if len(s) > 1 else None
+            # An empty fragment ("#", the whole document) is the same as no fragment, which is what
+            # the loop detection in resolve_schema() expects
+            fragment = (s[1] or None) if len(s) > 1 else None
             location = s[0]
             if not location:
                 return from_schema.location if from_schema else location, fragment
@@ -350,7 +352,7 @@ class SchemaResolver:
                 if not from_schema:
                     raise ValueError('Local ref provided without an anchor: ' + ref)
                 return ReferencedSchema(location=from_schema.location,
-                                        fragment=ref[1:],
+                                        fragment=fragment,
                                         subschema=SchemaResolver._get_branch(from_schema.full_contents, ref,
                                                                              from_schema.anchors),
                                         full_contents=from_schema.full_contents,

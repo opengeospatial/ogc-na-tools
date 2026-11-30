@@ -156,6 +156,16 @@ class AnnotateSchemaTest(unittest.TestCase):
         self.assertEqual(deep_get(schema, '$defs', 'objectB', 'properties', 'propB', 'x-jsonld-id'),
                          vocab + 'b')
 
+    def test_self_ref_to_document_root(self):
+        # Regression: a bare $ref: "#" has an empty fragment, which did not match the root schema's
+        # missing one, so the loop was not detected and annotation recursed until RecursionError
+        schema_file = DATA_DIR / 'self-ref-root/schema.yaml'
+        schema = SchemaAnnotator().process_schema(schema_file).schema
+        self.assertEqual(deep_get(schema, 'properties', 'child', 'x-jsonld-id'), 'http://example.com/child')
+
+        context = ContextBuilder(schema_file.parent / 'schema.yaml', contents=schema).context
+        self.assertEqual(context['@context']['child'], 'http://example.com/child')
+
     def test_anchor_ref_inner_context(self):
         # Regression: $ref: "#anchor" (a $anchor-style ref, not a JSON Pointer #/ ref)
         # was not followed during property traversal, so $defs entries referenced this way
