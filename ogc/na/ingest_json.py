@@ -409,6 +409,10 @@ def generate_graph(input_data: dict | list,
     return UpliftResult(graph=g, uplifted_json=jdoc_ld)
 
 
+def _output_graph(graph: Graph, canonicalize: bool) -> Graph:
+    return util.canonicalize_graph(graph) if canonicalize else graph
+
+
 def process_file(input_fn: str | Path,
                  jsonld_fn: str | Path | bool | None = False,
                  ttl_fn: str | Path | bool | None = False,
@@ -419,7 +423,8 @@ def process_file(input_fn: str | Path,
                  provenance_process_id: str | None = None,
                  fetch_url_whitelist: bool | Sequence[str] | None = None,
                  transform_args: dict | None = None,
-                 generated_provenance_classes: bool | list[str | URIRef] = False) -> UpliftResult | None:
+                 generated_provenance_classes: bool | list[str | URIRef] = False,
+                 canonicalize: bool = False) -> UpliftResult | None:
     """
     Process input file and generate output RDF files.
 
@@ -442,6 +447,8 @@ def process_file(input_fn: str | Path,
     :param transform_args: Additional arguments to pass as variables to the jq transform
     :param generated_provenance_classes: List of classes whose instances will be included in the "generated"
         provenance metadata. If `True`, all subjects in the output graph will be added.
+    :param canonicalize: whether to give the blank nodes in the Turtle output labels derived from the graph
+        contents, so that the output is reproducible between runs
     :return: List of output files created
     """
 
@@ -545,7 +552,7 @@ def process_file(input_fn: str | Path,
             if provenance_metadata:
                 provenance_metadata.add_generated(FileProvenanceMetadata(mime_type='text/turtle', use_bnode=False))
                 generate_provenance(uplift_result.graph, provenance_metadata)
-            print(uplift_result.graph.serialize(format='ttl'))
+            print(_output_graph(uplift_result.graph, canonicalize).serialize(format='ttl'))
         else:
             if not ttl_fn:
                 ttl_fn = input_fn.with_suffix('.ttl') \
@@ -556,7 +563,7 @@ def process_file(input_fn: str | Path,
                                                                     mime_type='text/turtle',
                                                                     use_bnode=False))
                 generate_provenance(uplift_result.graph, provenance_metadata)
-            uplift_result.graph.serialize(destination=ttl_fn, format='ttl')
+            _output_graph(uplift_result.graph, canonicalize).serialize(destination=ttl_fn, format='ttl')
             uplift_result.output_files.append(ttl_fn)
 
     # False = do not generate
@@ -676,7 +683,8 @@ def process(input_files: str | Path | Sequence[str | Path],
             fetch_url_whitelist: Optional[Union[Sequence, bool]] = None,
             transform_args: dict | None = None,
             file_filter: str | re.Pattern = None,
-            generated_provenance_classes: bool | list[str | URIRef] = False) -> list[UpliftResult]:
+            generated_provenance_classes: bool | list[str | URIRef] = False,
+            canonicalize: bool = False) -> list[UpliftResult]:
     """
     Performs the JSON-LD uplift process.
 
@@ -700,6 +708,8 @@ def process(input_files: str | Path | Sequence[str | Path],
     :param file_filter: Filename filter for input files
     :param generated_provenance_classes: List of classes whose instances will be included in the "generated"
         provenance metadata. If `True`, all subjects in the output graph will be added.
+    :param canonicalize: whether to give the blank nodes in the Turtle output labels derived from the graph
+        contents, so that the output is reproducible between runs
     :return: a list of JSON-LD and/or Turtle output files
     """
     result: list[UpliftResult] = []
@@ -752,6 +762,7 @@ def process(input_files: str | Path | Sequence[str | Path],
                     domain_cfg=domain_cfg,
                     transform_args=transform_args,
                     generated_provenance_classes=generated_provenance_classes,
+                    canonicalize=canonicalize,
                 ))
             except MissingContextException as e:
                 if skip_on_missing_context or batch:
@@ -775,6 +786,7 @@ def process(input_files: str | Path | Sequence[str | Path],
                     domain_cfg=domain_cfg,
                     transform_args=transform_args,
                     generated_provenance_classes=generated_provenance_classes,
+                    canonicalize=canonicalize,
                 ))
             except Exception as e:
                 if skip_on_missing_context:
@@ -915,6 +927,13 @@ def _process_cmdln():
         help='Add all subjects in the resulting graph to the "generated" provenance metadata',
     )
 
+    parser.add_argument(
+        '--canonicalize',
+        action='store_true',
+        help='Give blank nodes in the Turtle output canonical, content-derived labels, '
+             'so that the output is reproducible between runs',
+    )
+
     args = parser.parse_args()
 
     if args.domain_config:
@@ -958,6 +977,7 @@ def _process_cmdln():
                      transform_args=transform_args,
                      file_filter=args.file_filter,
                      generated_provenance_classes=generated_provenance_classes,
+                     canonicalize=args.canonicalize,
              )
 
     if args.fs:

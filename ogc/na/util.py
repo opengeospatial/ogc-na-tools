@@ -4,6 +4,7 @@ General utilities module.
 """
 from __future__ import annotations
 
+import re
 import argparse
 import os.path
 import shlex
@@ -15,7 +16,8 @@ from typing import Optional, Union, Any, Mapping, Hashable
 import requests
 import rfc3987
 
-from rdflib import Graph
+from rdflib import Graph, URIRef
+from rdflib.compare import to_canonical_graph
 from pyshacl import validate as shacl_validate
 from urllib.parse import urlparse
 
@@ -96,6 +98,38 @@ def copy_triples(src: Graph, dst: Optional[Graph] = None) -> Graph:
         dst = Graph()
     for triple in src:
         dst.add(triple)
+    return dst
+
+
+_AUTO_PREFIX = re.compile(r'ns\d+')
+
+
+def canonicalize_graph(src: Graph) -> Graph:
+    """
+    Creates a copy of a graph whose blank node labels are derived from the graph's contents
+    (see [to_canonical_graph][rdflib.compare.to_canonical_graph]) instead of being randomly
+    minted on each run, so that serializing it produces the same output for the same
+    triples. Namespace bindings are preserved (except for auto-generated `nsN` ones, which the
+    serializer assigns again), and the source graph is left untouched.
+
+    :param src: the source Graph
+    :return: a new, writable Graph with canonical blank node labels
+    """
+    dst = Graph()
+    for prefix, ns in src.namespaces():
+        if _AUTO_PREFIX.fullmatch(prefix):
+            # Auto-generated (ns1, ns2...) in whatever order they were met: let the serializer
+            # number them again, in its own deterministic traversal order
+            continue
+        dst.bind(prefix, ns, override=True, replace=True)
+    dst += to_canonical_graph(src)
+    # rdflib invents prefixes (ns1, ns2...) for unbound predicate namespaces in whatever order it
+    # meets them, which varies between processes: assign them here, in a fixed order
+    for predicate in sorted(set(str(p) for p in dst.predicates() if isinstance(p, URIRef))):
+        try:
+            dst.namespace_manager.compute_qname(predicate, generate=True)
+        except Exception:
+            pass  # not splittable into a namespace and a local name: serialized as a full IRI
     return dst
 
 
