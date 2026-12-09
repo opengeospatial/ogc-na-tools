@@ -166,6 +166,15 @@ class AnnotateSchemaTest(unittest.TestCase):
         context = ContextBuilder(schema_file.parent / 'schema.yaml', contents=schema).context
         self.assertEqual(context['@context']['child'], 'http://example.com/child')
 
+    def test_anchor_non_string_ignored(self):
+        # Regression (#17): `$anchor` as a property name (e.g. in the JSON Schema meta-schema)
+        schema = {
+            'properties': {'$anchor': {'$ref': '#/$defs/anchorString'}},
+            '$defs': {'anchorString': {'$anchor': 'real', 'type': 'string'}},
+        }
+        anchors = SchemaResolver._find_anchors(schema)
+        self.assertSetEqual({'real'}, set(anchors.keys()))
+
     def test_anchor_ref_inner_context(self):
         # Regression: $ref: "#anchor" (a $anchor-style ref, not a JSON Pointer #/ ref)
         # was not followed during property traversal, so $defs entries referenced this way

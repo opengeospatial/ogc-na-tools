@@ -286,8 +286,11 @@ class SchemaResolver:
         while pending:
             current = pending.popleft()
             if isinstance(current, dict):
-                if '$anchor' in current:
-                    anchors[current['$anchor']] = current
+                anchor = current.get('$anchor')
+                # An anchor is always a string; other values (e.g. a `$anchor` property
+                # definition inside the JSON Schema meta-schema) are not anchors
+                if isinstance(anchor, str):
+                    anchors[anchor] = current
                 pending.extend(current.values())
             elif isinstance(current, list):
                 pending.extend(current)
