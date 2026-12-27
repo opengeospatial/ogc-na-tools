@@ -703,6 +703,9 @@ class SchemaAnnotator:
             for ctx in reversed(context_stack):
                 if prop in ctx:
                     prop_ctx = ctx[prop]
+                    if prop_ctx is None:
+                        # An explicit null masks outer definitions and CURIE expansion.
+                        return None
                     if isinstance(prop_ctx, str):
                         return {'@id': prop_ctx}
                     elif '@id' not in prop_ctx and '@reverse' not in prop_ctx:
@@ -848,7 +851,8 @@ class SchemaAnnotator:
             if len(context_stack) == level and context_stack[-1]:
                 extra_terms = {}
                 for k, v in context_stack[-1].items():
-                    if k not in JSON_LD_KEYWORDS and k not in prefixes and k not in used_terms:
+                    # Preserve a scoped null even if the term is an outer prefix or reused deeper.
+                    if k not in JSON_LD_KEYWORDS and (v is None or (k not in prefixes and k not in used_terms)):
                         if isinstance(v, dict):
                             if len(v) == 1 and '@id' in v:
                                 v = v['@id']
@@ -1372,10 +1376,14 @@ class ContextBuilder:
                         continue
 
                 if context_stack:
-                    for ctx in context_stack:
+                    # Only the nearest definition is inherited. A null can mask
+                    # an outer binding that a deeper context restores.
+                    for ctx in reversed(context_stack):
                         if term not in ctx:
                             continue
                         other = ctx[term]
+                        if term_value is None or other is None:
+                            break
                         if isinstance(term_value, str):
                             term_value = {'@id': term_value}
                         if isinstance(other, str):
@@ -1383,7 +1391,7 @@ class ContextBuilder:
                         if dict_contains(other, term_value):
                             branch.pop(term, None)
                             changed = True
-                            break
+                        break
 
             return changed
 
