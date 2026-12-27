@@ -248,6 +248,72 @@ class AnnotateSchemaTest(unittest.TestCase):
             '@type': 'xsd:dateTime',
         })
 
+    def test_null_term_in_scoped_context(self):
+        # A null definition masks the outer binding, even when the schema omits the property.
+        name = 'https://example.com/name'
+        context = {'@context': {
+            'name': name,
+            'part': {'@id': 'https://example.com/part', '@context': {'name': None}},
+        }}
+        for has_name in (True, False):
+            with self.subTest(has_name=has_name):
+                schema = {'type': 'object', 'properties': {
+                    'name': {'type': 'string'},
+                    'part': {'type': 'object'},
+                }}
+                if has_name:
+                    schema['properties']['part']['properties'] = {'name': {'type': 'string'}}
+                annotated = SchemaAnnotator().process_schema(
+                    'schema.json', contents=schema, default_context=context).schema
+                part = annotated['properties']['part']
+                if has_name:
+                    self.assertNotIn('x-jsonld-id', part['properties']['name'])
+                self.assertEqual(part['x-jsonld-extra-terms'], {'name': None})
+
+                rebuilt = ContextBuilder('schema.json', contents=annotated).context['@context']
+                self.assertEqual(rebuilt['name'], name)
+                self.assertEqual(rebuilt['part']['@context'], {'name': None})
+
+    def test_null_term_masks_outer_prefix(self):
+        context = {'@context': {
+            'ex': 'https://example.com/',
+            'part': {'@id': 'ex:part', '@context': {'ex': None}},
+        }}
+        schema = {'type': 'object', 'properties': {'part': {'type': 'object'}}}
+        annotated = SchemaAnnotator().process_schema(
+            'schema.json', contents=schema, default_context=context).schema
+        part = annotated['properties']['part']
+        self.assertEqual(part['x-jsonld-extra-terms'], {'ex': None})
+
+        rebuilt = ContextBuilder('schema.json', contents=annotated).context['@context']
+        self.assertEqual(rebuilt['ex'], 'https://example.com/')
+        self.assertEqual(rebuilt['part']['@id'], 'ex:part')
+        self.assertEqual(rebuilt['part']['@context'], {'ex': None})
+
+    def test_restore_term_after_scoped_null(self):
+        # A binding repeated below a null definition is no longer redundant.
+        name = 'https://example.com/name'
+        context = {'@context': {
+            'name': name,
+            'part': {'@id': 'https://example.com/part', '@context': {
+                'name': None,
+                'detail': {'@id': 'https://example.com/detail', '@context': {'name': name}},
+            }},
+        }}
+        schema = {'type': 'object', 'properties': {
+            'name': {'type': 'string'},
+            'part': {'type': 'object', 'properties': {
+                'name': {'type': 'string'},
+                'detail': {'type': 'object', 'properties': {'name': {'type': 'string'}}},
+            }},
+        }}
+        annotated = SchemaAnnotator().process_schema(
+            'schema.json', contents=schema, default_context=context).schema
+        rebuilt = ContextBuilder('schema.json', contents=annotated).context['@context']
+        part = rebuilt['part']['@context']
+        self.assertIsNone(part['name'])
+        self.assertEqual(part['detail']['@context']['name'], name)
+
     def test_null_vocab_annotator(self):
         # @vocab: null in a nested @context should be written as x-jsonld-vocab: null on the property,
         # and nested properties without explicit mappings should not receive x-jsonld-id.
