@@ -723,7 +723,7 @@ class SchemaAnnotator:
                 return {'@id': expanded}
 
         def process_properties(obj: dict, context_stack: list[dict[str, Any]],
-                               from_schema: ReferencedSchema, level) -> Iterable[str]:
+                               from_schema: ReferencedSchema) -> Iterable[str]:
 
             properties: dict[str, dict] = obj.get('properties') if obj else None
             if not properties:
@@ -761,22 +761,21 @@ class SchemaAnnotator:
                     if '@vocab' in inner_ctx:
                         prop_schema_ctx[ANNOTATION_VOCAB] = inner_ctx['@vocab']
 
-                    if not prop_value or prop_value is True:
-                        properties[prop] = prop_schema_ctx
-                    else:
-                        for k, v in prop_schema_ctx.items():
-                            prop_value.setdefault(k, v)
+                    for k, v in prop_schema_ctx.items():
+                        prop_value.setdefault(k, v)
 
-                if prop_ctx and '@context' in prop_ctx:
+                scoped = bool(prop_ctx and '@context' in prop_ctx)
+                if scoped:
                     prop_context_stack = context_stack + [prop_ctx['@context']]
                 else:
                     prop_context_stack = context_stack
-                used_terms.update(process_subschema(prop_value, prop_context_stack, from_schema, level))
+                used_terms.update(process_subschema(prop_value, prop_context_stack, from_schema,
+                                                    owns_context=scoped))
 
             return used_terms
 
-        def process_subschema(subschema, context_stack, from_schema: ReferencedSchema, level=1,
-                              in_defs=False) -> Iterable[str]:
+        def process_subschema(subschema, context_stack, from_schema: ReferencedSchema, *,
+                              owns_context=False, in_defs=False) -> Iterable[str]:
             if not subschema or not isinstance(subschema, dict):
                 return ()
 
@@ -788,7 +787,7 @@ class SchemaAnnotator:
                 if defs and isinstance(defs, dict):
                     for entry in defs.values():
                         # Do not add to used_terms if only used in $defs
-                        process_subschema(entry, context_stack, from_schema, level + 1, in_defs=True)
+                        process_subschema(entry, context_stack, from_schema, in_defs=True)
 
             if '$ref' in subschema and id(subschema) not in updated_refs:
                 if self._ref_mapper:
@@ -797,7 +796,7 @@ class SchemaAnnotator:
                     target_schema = self.schema_resolver.resolve_schema(subschema['$ref'], from_schema)
                     if target_schema:
                         new_terms = process_subschema(target_schema.subschema, context_stack,
-                                                            target_schema, level + 1, in_defs=in_defs)
+                                                      target_schema, in_defs=in_defs)
                         if not in_defs:
                             used_terms.update(new_terms)
                 updated_refs.add(id(subschema))
@@ -807,20 +806,20 @@ class SchemaAnnotator:
                 collection = subschema.get(p)
                 if collection and isinstance(collection, list):
                     for entry in collection:
-                        new_terms = process_subschema(entry, context_stack, from_schema, level + 1, in_defs=in_defs)
+                        new_terms = process_subschema(entry, context_stack, from_schema, in_defs=in_defs)
                         if not in_defs:
                             used_terms.update(new_terms)
 
             for p in ('then', 'else', 'additionalProperties', 'unevaluatedProperties'):
                 branch = subschema.get(p)
                 if branch and isinstance(branch, dict):
-                    new_terms = process_subschema(branch, context_stack, from_schema, level, in_defs=in_defs)
+                    new_terms = process_subschema(branch, context_stack, from_schema, in_defs=in_defs)
                     if not in_defs:
                         used_terms.update(new_terms)
 
             for pp in subschema.get('patternProperties', {}).values():
                 if pp and isinstance(pp, dict):
-                    new_terms = process_subschema(pp, context_stack, from_schema, level + 1, in_defs=in_defs)
+                    new_terms = process_subschema(pp, context_stack, from_schema, in_defs=in_defs)
                     if not in_defs:
                         used_terms.update(new_terms)
 
@@ -830,12 +829,12 @@ class SchemaAnnotator:
                 schema_type = 'object'
 
             if schema_type == 'object':
-                new_terms = process_properties(subschema, context_stack, from_schema, level + 1)
+                new_terms = process_properties(subschema, context_stack, from_schema)
                 if not in_defs:
                     used_terms.update(new_terms)
             elif schema_type == 'array':
                 for k in ('prefixItems', 'items', 'contains'):
-                    new_terms = process_subschema(subschema.get(k), context_stack, from_schema, level + 1,
+                    new_terms = process_subschema(subschema.get(k), context_stack, from_schema,
                                                   in_defs=in_defs)
                     if not in_defs:
                         used_terms.update(new_terms)
@@ -845,7 +844,9 @@ class SchemaAnnotator:
                 if p not in prefixes:
                     prefixes[p] = bu
 
-            if len(context_stack) == level and context_stack[-1]:
+            # Only the root and a property introducing its own @context should
+            # emit extra terms. Schema branches add depth but no JSON-LD scope.
+            if owns_context and context_stack[-1]:
                 extra_terms = {}
                 for k, v in context_stack[-1].items():
                     if k not in JSON_LD_KEYWORDS and k not in prefixes and k not in used_terms:
@@ -862,10 +863,13 @@ class SchemaAnnotator:
                             extra_terms[k] = v
                 if extra_terms:
                     subschema.setdefault(ANNOTATION_EXTRA_TERMS, {}).update(extra_terms)
+                # A local definition shadows the same name in an outer scope.
+                # Only inherited terms count as used by the parent.
+                used_terms.difference_update(context_stack[-1])
 
             return used_terms
 
-        process_subschema(schema, [context], resolved_schema)
+        process_subschema(schema, [context], resolved_schema, owns_context=True)
 
         for key in ('@base', '@vocab'):
             if context.get(key):
