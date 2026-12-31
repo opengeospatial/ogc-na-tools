@@ -2,7 +2,7 @@ import json
 import unittest
 from pathlib import Path
 
-from rdflib import Graph, URIRef, Namespace
+from rdflib import Graph, URIRef, Namespace, RDF
 
 from ogc.na import annotate_schema
 from ogc.na.annotate_schema import SchemaAnnotator, ContextBuilder, SchemaResolver
@@ -247,6 +247,105 @@ class AnnotateSchemaTest(unittest.TestCase):
             '@id': 'https://example.com/start_datetime',
             '@type': 'xsd:dateTime',
         })
+
+    def test_property_scoped_aliases_across_branches(self):
+        # A JSON Schema branch doesn't add a JSON-LD scope. The geometry
+        # class aliases belong to "value", alongside the ordinary properties.
+        for wrappers in ((), ('allOf',), ('oneOf',), ('anyOf',), ('allOf', 'anyOf')):
+            with self.subTest(wrappers=wrappers):
+                context = {'@context': {
+                    'ex': 'https://example.org/',
+                    'geo': 'https://example.org/geo#',
+                    'value': {'@id': 'ex:value', '@context': {
+                        'type': '@type',
+                        'Polygon': 'geo:Polygon',
+                        'coordinates': {'@id': 'geo:coordinates', '@type': '@json'},
+                        'start': 'ex:start',
+                    }},
+                }}
+                body = {
+                    'properties': {'value': {'description': 'Geometry or interval'}},
+                    'oneOf': [
+                        {'properties': {'value': {'$ref': '#/$defs/geometry'}}},
+                        {'properties': {'value': {'$ref': '#/$defs/interval'}}},
+                    ],
+                }
+                for wrapper in wrappers:
+                    body = {wrapper: [body]}
+                body['$defs'] = {
+                    'geometry': {'properties': {'type': {'type': 'string'},
+                                                'coordinates': {'type': 'array'}}},
+                    'interval': {'properties': {'start': {'type': 'string'}}},
+                }
+                location = THIS_DIR / 'geometry.yaml'
+                schema = SchemaAnnotator().process_schema(
+                    location, default_context=context, contents=body).schema
+                rebuilt = ContextBuilder(location, contents=schema).context
+                root = rebuilt['@context']
+                self.assertNotIn('Polygon', root)
+                scoped = root['value']['@context']
+                self.assertIn('Polygon', scoped)
+                self.assertEqual(scoped['type'], '@type')
+                self.assertEqual(scoped['coordinates']['@type'], '@json')
+                graph = Graph().parse(data=json.dumps({
+                    **rebuilt, '@id': 'urn:feature',
+                    'value': {'@id': 'urn:shape', 'type': 'Polygon'},
+                }), format='json-ld')
+                self.assertIn((URIRef('urn:shape'), RDF.type,
+                               URIRef('https://example.org/geo#Polygon')), graph)
+
+    def test_branch_terms_stay_in_their_declaring_scope(self):
+        # Do not copy all unused terms into every branch or every nested
+        # object. An empty property schema still owns its scoped context.
+        context = {'@context': {
+            'RootClass': 'https://example.org/RootClass',
+            'record': {'@id': 'https://example.org/record', '@context': {
+                'LocalClass': 'https://example.org/LocalClass',
+                'nested': 'https://example.org/nested',
+                'status': 'https://example.org/status',
+            }},
+            'other': {'@id': 'https://example.org/other', '@context': {
+                'OtherClass': 'https://example.org/OtherClass',
+            }},
+        }}
+        body = {'allOf': [
+            {'properties': {'record': {'oneOf': [
+                {'properties': {'nested': {'type': 'object'}}},
+                {'properties': {'status': {'type': 'string'}}},
+            ]}}},
+            {'properties': {'other': {}}},
+        ]}
+        schema = SchemaAnnotator().process_schema(
+            THIS_DIR / 'scope.yaml', default_context=context, contents=body).schema
+        extra = 'x-jsonld-extra-terms'
+        self.assertEqual(set(schema[extra]), {'RootClass'})
+        first, second = schema['allOf']
+        self.assertNotIn(extra, first)
+        self.assertNotIn(extra, second)
+        record = first['properties']['record']
+        self.assertEqual(set(record[extra]), {'LocalClass'})
+        for entry in record['oneOf']:
+            self.assertNotIn(extra, entry)
+        self.assertEqual(set(second['properties']['other'][extra]), {'OtherClass'})
+
+    def test_scoped_property_does_not_consume_outer_alias(self):
+        context = {'@context': {
+            'Shape': 'https://example.org/OuterShape',
+            'inherited': 'https://example.org/inherited',
+            'record': {'@id': 'https://example.org/record', '@context': {
+                'Shape': 'https://example.org/innerField',
+            }},
+        }}
+        body = {'allOf': [{'properties': {'record': {'properties': {
+            'Shape': {'type': 'string'}, 'inherited': {'type': 'string'},
+        }}}}]}
+        schema = SchemaAnnotator().process_schema(
+            THIS_DIR / 'shadow.yaml', default_context=context, contents=body).schema
+        self.assertEqual(schema.get('x-jsonld-extra-terms'),
+                         {'Shape': 'https://example.org/OuterShape'})
+        nested = schema['allOf'][0]['properties']['record']['properties']
+        self.assertEqual(nested['Shape']['x-jsonld-id'], 'https://example.org/innerField')
+        self.assertEqual(nested['inherited']['x-jsonld-id'], 'https://example.org/inherited')
 
     def test_null_vocab_annotator(self):
         # @vocab: null in a nested @context should be written as x-jsonld-vocab: null on the property,
