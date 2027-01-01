@@ -9,7 +9,7 @@ RDF). `ingest_json` uses a JSON document and a JSON-LD uplift context definition
 as its input and generates 2 outputs:
 
 * An uplifted JSON-LD version of the input after applying transformations, classes and contexts.
-* An RDF [Graph](https://rdflib.readthedocs.io/en/stable/_modules/rdflib/graph.html) with the parsed
+* An RDF [Graph](https://rdflib.readthedocs.io/en/stable/apidocs/rdflib.graph/#rdflib.graph.Graph) with the parsed
 JSON-LD.
 
 JSON-LD uplift context definitions are created using [YAML](https://yaml.org/). YAML is a superset
