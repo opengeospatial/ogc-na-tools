@@ -22,6 +22,8 @@ An uplift context definition is an object with 4 keys:
 * `transform` can either be a single [jq](https://stedolan.github.io/jq/) expression
 or a list of those. jq is a sed-like tool for parsing and manipulating JSON. 
 The [jq play](https://jqplay.org/) tool is very useful to test jq transformations.
+The [aarrange jq Playground](https://aarrange.com/jq-playground) also runs them in the browser, for example
+the `to_entries` transform below on the sample JSON document.
 * `types` is a map of [jsonpath-ng](https://pypi.org/project/jsonpath-ng/) paths to
 RDF classes. This is a convenience option to easily add types instead of having to 
 do so by using the more cumbersome `transform` above. `types` entries will be applied
